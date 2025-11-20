@@ -1,27 +1,23 @@
-import { createServerClient } from '@supabase/ssr';
-import { NextRequest, NextResponse } from 'next/server';
+import { createServerClient } from "@supabase/ssr";
+import { NextRequest, NextResponse } from "next/server";
 
-export async function proxy(request: NextRequest) {
-  let supabaseResponse = NextResponse.next({
+export default async function proxy(request: NextRequest) {
+   let supabaseResponse = NextResponse.next({
     request,
   });
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const supabaseKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
-  if (!supabaseUrl || !supabaseKey) {
-    if (process.env.NODE_ENV !== 'production') {
-      console.warn(
-        '[proxy] Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY. Skipping Supabase client creation.'
-      );
-    }
-  } else {
-    const supabase = createServerClient(supabaseUrl, supabaseKey, {
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
       cookies: {
         getAll() {
           return request.cookies.getAll();
         },
         setAll(cookiesToSet) {
-          cookiesToSet.forEach(({ name, value, options }) => request.cookies.set(name, value));
+          cookiesToSet.forEach(({ name, value }) =>
+            request.cookies.set(name, value)
+          );
           supabaseResponse = NextResponse.next({
             request,
           });
@@ -30,25 +26,44 @@ export async function proxy(request: NextRequest) {
           );
         },
       },
-    });
-
-    const {
-      data: { user },
-    } = await supabase.auth.getUser();
-
-    if (!user && request.nextUrl.pathname.startsWith('/dashboard')) {
-      const loginUrl = new URL('/auth/login', request.url);
-      return NextResponse.redirect(loginUrl);
     }
+  );
 
-    if (user && ['/auth/login', '/auth/register'].includes(request.nextUrl.pathname)) {
-      const dashboardUrl = new URL('/dashboard', request.url);
-      return NextResponse.redirect(dashboardUrl);
-    }
+  // IMPORTANTE: refrescar sesión
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  // Proteger rutas privadas
+  const isLoginRoute = request.nextUrl.pathname === '/auth/login';
+  const isRegisterRoute = request.nextUrl.pathname === '/auth/register';
+  const isAuthRoute = isLoginRoute || isRegisterRoute;
+  const isProtectedRoute = request.nextUrl.pathname.startsWith('/dashboard');
+
+  // Si no está autenticado y trata de acceder a ruta protegida
+  if (!user && isProtectedRoute && !isLoginRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/auth/login';
+    return NextResponse.redirect(url);
   }
+
+  // Si está autenticado y trata de acceder a login/register
+  if (user && isAuthRoute && !isProtectedRoute) {
+    const url = request.nextUrl.clone();
+    url.pathname = '/dashboard';
+    return NextResponse.redirect(url);
+  }
+
   return supabaseResponse;
 }
 
 export const config = {
-  matcher: ['/dashboard/:path*', '/auth/:path*'],
+  matcher: [
+    '/dashboard/:path*',
+    '/leads/:path*',
+    '/companies/:path*',
+    '/partnerships/:path*',
+    '/prospects/:path*',
+    // agrega aquí cualquier otra ruta privada principal
+  ],
 };
